@@ -124,6 +124,8 @@ jobs:
                   result
               )
               float_fixes += len(re.findall(r'\bfloat\s+[A-Za-z_]\w*\s*=\s*-?\d+\s*;', result))
+              # Keep scalar literals floating-point when multiplied by float shader values.
+              fixed = fixed.replace("mod(2*screen_pos.x", "mod(2.0*screen_pos.x")
               if fixed != original:
                   path.write_text(fixed)
 
