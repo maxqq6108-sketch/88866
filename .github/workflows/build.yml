@@ -127,6 +127,14 @@ jobs:
               # Keep scalar literals floating-point when multiplied by float shader values.
               fixed = fixed.replace("mod(2*screen_pos.x", "mod(2.0*screen_pos.x")
               fixed = fixed.replace("/(2*duv)", "/(2.0*duv)")
+              # ES 3.10 forbids global variables initialized from uniforms.
+              fixed = fixed.replace(
+                  "float s1 = sin(iFracAng1), c1 = cos(iFracAng1), s2 = sin(iFracAng2), c2 = cos(iFracAng2);",
+                  "#define s1 sin(iFracAng1)\\n#define c1 cos(iFracAng1)\\n#define s2 sin(iFracAng2)\\n#define c2 cos(iFracAng2)"
+              )
+              # Normalize legacy float suffixes and integer exponent in GLSL calls.
+              fixed = fixed.replace("0.f", "0.0").replace("1.f", "1.0")
+              fixed = fixed.replace("),6);", "),6.0);")
               if path.name == "downsampling.glsl":
                   fixed = fixed.replace("res_ratio.x > 1", "res_ratio.x > 1.0")
                   fixed = fixed.replace("res_ratio.y > 1", "res_ratio.y > 1.0")
