@@ -169,7 +169,7 @@ jobs:
           for arg in "$@"; do
             if [[ "$arg" == *.comp && -f "$arg" ]]; then
               echo "===== GENERATED SHADER: $arg ====="
-              nl -ba "$arg" | sed -n '15,30p;415,435p'
+              nl -ba "$arg" | sed -n '15,30p;415,435p;490,510p'
             fi
           done
           exec /usr/bin/glslangValidator "$@"
