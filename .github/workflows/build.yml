@@ -40,16 +40,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Create shader porting script
+      - name: Port GLES shader syntax
         run: |
-          cat > /tmp/port_shaders.py <<'PY'
+          python3 - project <<'PY'
           from pathlib import Path
           import re
           import sys
 
           root = Path(sys.argv[1]).resolve()
           compute = root / "game_folder" / "shaders" / "compute"
-
           decl = re.compile(
               r'(?m)^(?P<i>[ \t]*)layout\s*\((?P<l>[^)]*)\)\s*'
               r'uniform\s+image2D\s+(?P<n>[A-Za-z_]\w*)\s*;'
@@ -62,110 +61,103 @@ jobs:
           def expand(path, stack=()):
               path = path.resolve()
               if path in stack:
-                  raise RuntimeError("Shader include cycle: " + str(path))
+                  raise RuntimeError(f"Shader include cycle: {path}")
               if not path.is_file():
                   raise FileNotFoundError(path)
               out = []
               for line in path.read_text(errors="replace").splitlines():
                   m = re.match(r'^\s*#include\s*["<](.*)[">]', line)
-                  if m:
-                      out.append(expand(compute / m.group(1), stack + (path,)))
-                  else:
-                      out.append(line)
+                  out.append(expand(compute / m.group(1), stack + (path,)) if m else line)
               return "\n".join(out) + "\n"
 
           def calls(fn, name):
-              return re.compile(
-                  r'\b' + fn + r'\s*\(\s*' + re.escape(name) + r'\b'
-              )
+              return re.compile(r'\b' + fn + r'\s*\(\s*' + re.escape(name) + r'\b')
 
           if not compute.is_dir():
-              raise SystemExit(f"Missing shader directory: {compute}")
+              raise SystemExit(f"Missing compute shader directory: {compute}")
 
-          total = 0
-          changed = 0
+          image_total = 0
+          image_files = 0
+          float_fixes = 0
 
           for path in sorted(compute.rglob("*.glsl")):
               original = path.read_text(errors="replace")
               matches = list(decl.finditer(original))
-              if not matches:
-                  continue
-
-              expanded = strip_comments(expand(path))
               result = original
               replacements = []
 
-              for m in matches:
-                  name = m.group("n")
-                  layout = m.group("l")
-                  indent = m.group("i")
-
-                  load = bool(calls("imageLoad", name).search(expanded))
-                  store = bool(calls("imageStore", name).search(expanded))
-
-                  if load and store:
-                      local = strip_comments(original)
-                      if not (
-                          calls("imageLoad", name).search(local)
-                          and calls("imageStore", name).search(local)
-                      ):
-                          raise RuntimeError(
-                              f"Cannot safely split read/write image {name} in {path}"
+              if matches:
+                  expanded = strip_comments(expand(path))
+                  for m in matches:
+                      name = m.group("n")
+                      layout = m.group("l")
+                      indent = m.group("i")
+                      load = bool(calls("imageLoad", name).search(expanded))
+                      store = bool(calls("imageStore", name).search(expanded))
+                      if load and store:
+                          local = strip_comments(original)
+                          if not (calls("imageLoad", name).search(local) and calls("imageStore", name).search(local)):
+                              raise RuntimeError(f"Cannot safely split read/write image {name} in {path}")
+                          replacement = (
+                              f"{indent}layout({layout}) uniform readonly image2D {name}_read;\n"
+                              f"{indent}layout({layout}) uniform writeonly image2D {name}_write;"
                           )
+                          replacements.append((m.start(), m.end(), replacement, name, "both"))
+                      else:
+                          qualifier = "readonly" if load or not store else "writeonly"
+                          replacement = f"{indent}layout({layout}) uniform {qualifier} image2D {name};"
+                          replacements.append((m.start(), m.end(), replacement, name, qualifier))
 
-                      replacement = (
-                          f"{indent}layout({layout}) uniform readonly image2D {name}__read;\n"
-                          f"{indent}layout({layout}) uniform writeonly image2D {name}__write;"
-                      )
-                      replacements.append(
-                          (m.start(), m.end(), replacement, name, "both")
-                      )
-                  else:
-                      qualifier = "readonly" if load or not store else "writeonly"
-                      replacement = (
-                          f"{indent}layout({layout}) uniform {qualifier} image2D {name};"
-                      )
-                      replacements.append(
-                          (m.start(), m.end(), replacement, name, qualifier)
-                      )
+                  for start, end, replacement, name, mode in reversed(replacements):
+                      result = result[:start] + replacement + result[end:]
+                  for start, end, replacement, name, mode in replacements:
+                      if mode == "both":
+                          result = calls("imageLoad", name).sub(lambda x: x.group(0).replace(name, name + "_read", 1), result)
+                          result = calls("imageStore", name).sub(lambda x: x.group(0).replace(name, name + "_write", 1), result)
+                  image_total += len(matches)
+                  image_files += 1
 
-              for start, end, replacement, name, mode in reversed(replacements):
-                  result = result[:start] + replacement + result[end:]
+              # GLSL ES does not implicitly convert integer literals to float.
+              fixed = re.sub(
+                  r'(\bfloat\s+[A-Za-z_]\w*\s*=\s*)(-?\d+)(\s*;)',
+                  lambda m: m.group(1) + m.group(2) + '.0' + m.group(3),
+                  result
+              )
+              float_fixes += len(re.findall(r'\bfloat\s+[A-Za-z_]\w*\s*=\s*-?\d+\s*;', result))
+              if fixed != original:
+                  path.write_text(fixed)
 
-              for start, end, replacement, name, mode in replacements:
-                  if mode == "both":
-                      result = calls("imageLoad", name).sub(
-                          lambda x: x.group(0).replace(name, name + "__read", 1),
-                          result
-                      )
-                      result = calls("imageStore", name).sub(
-                          lambda x: x.group(0).replace(name, name + "__write", 1),
-                          result
-                      )
+          # RNG.glsl is also compiled directly by the noise pipeline, so it must
+          # provide the constants even when definitions.glsl is not included.
+          rng = compute / "utility" / "RNG.glsl"
+          if rng.is_file():
+              s = rng.read_text(errors="replace")
+              constants = (
+                  "#ifndef SQRT2\n#define SQRT2 1.4142135\n#endif\n"
+                  "#ifndef SQRT3\n#define SQRT3 1.7320508\n#endif\n"
+                  "#ifndef SQRT5\n#define SQRT5 2.2360679\n#endif\n"
+              )
+              if "#ifndef SQRT2" not in s:
+                  s = constants + s
+                  rng.write_text(s)
 
-              if result != original:
-                  path.write_text(result)
-                  changed += 1
-                  total += len(matches)
-
-          print(f"Processed {total} image declarations in {changed} shader files")
+          print(f"Image declarations handled: {image_total} in {image_files} files")
+          print(f"Float integer initializers converted: {float_fixes}")
+          print("RNG constants checked")
           PY
 
       - name: Prepare Android sources
         run: |
-          python3 /tmp/port_shaders.py project
           sed -i 's/targetSdk 28/targetSdk 35/' project/android-port/app/build.gradle
           grep -q 'targetSdk 35' project/android-port/app/build.gradle
           python3 project/android-port/tools/generate_asset_index.py
           python3 project/android-port/tools/verify_android_sources.py
 
       - name: Validate GLES shaders
-        run: |
-          python3 project/android-port/tools/validate_android_shaders.py
+        run: python3 project/android-port/tools/validate_android_shaders.py
 
       - name: Build APK
-        run: |
-          gradle -p project/android-port --no-daemon :app:assembleRelease
+        run: gradle -p project/android-port --no-daemon :app:assembleRelease
 
       - uses: actions/upload-artifact@v4
         with:
