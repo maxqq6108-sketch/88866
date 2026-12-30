@@ -154,7 +154,20 @@ jobs:
           python3 project/android-port/tools/verify_android_sources.py
 
       - name: Validate GLES shaders
-        run: python3 project/android-port/tools/validate_android_shaders.py
+        run: |
+          mkdir -p /tmp/glslang-debug
+          cat > /tmp/glslang-debug/glslangValidator <<'SH'
+          #!/usr/bin/env bash
+          for arg in "$@"; do
+            if [[ "$arg" == *.comp && -f "$arg" ]]; then
+              echo "===== GENERATED SHADER: $arg ====="
+              nl -ba "$arg" | sed -n '378,390p'
+            fi
+          done
+          exec /usr/bin/glslangValidator "$@"
+          SH
+          chmod +x /tmp/glslang-debug/glslangValidator
+          PATH="/tmp/glslang-debug:$PATH" python3 project/android-port/tools/validate_android_shaders.py
 
       - name: Build APK
         run: gradle -p project/android-port --no-daemon :app:assembleRelease
