@@ -126,6 +126,12 @@ jobs:
               float_fixes += len(re.findall(r'\bfloat\s+[A-Za-z_]\w*\s*=\s*-?\d+\s*;', result))
               # Keep scalar literals floating-point when multiplied by float shader values.
               fixed = fixed.replace("mod(2*screen_pos.x", "mod(2.0*screen_pos.x")
+              fixed = fixed.replace("/(2*duv)", "/(2.0*duv)")
+              if path.name == "downsampling.glsl":
+                  fixed = fixed.replace("res_ratio.x > 1", "res_ratio.x > 1.0")
+                  fixed = fixed.replace("res_ratio.y > 1", "res_ratio.y > 1.0")
+                  fixed = fixed.replace("i < res_ratio.x", "float(i) < res_ratio.x")
+                  fixed = fixed.replace("j < res_ratio.y", "float(j) < res_ratio.y")
               if fixed != original:
                   path.write_text(fixed)
 
