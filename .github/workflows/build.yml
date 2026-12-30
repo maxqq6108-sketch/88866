@@ -40,24 +40,23 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Prepare sources
-        working-directory: project
+      - name: Prepare Android sources and port compute image access
         run: |
-          python3 android-port/tools/generate_asset_index.py
-          python3 android-port/tools/verify_android_sources.py
+          python3 .github/scripts/port_compute_shaders_es.py project
+          sed -i 's/targetSdk 28/targetSdk 35/' project/android-port/app/build.gradle
+          grep -q 'targetSdk 35' project/android-port/app/build.gradle
+          python3 project/android-port/tools/generate_asset_index.py
+          python3 project/android-port/tools/verify_android_sources.py
 
-      # The shaders are not ported to GLES yet: report the errors but keep building.
-      - name: Check shaders
-        working-directory: project
-        continue-on-error: true
-        run: python3 android-port/tools/validate_android_shaders.py
+      - name: Validate GLES 3.10 shaders
+        run: python3 project/android-port/tools/validate_android_shaders.py
 
       - name: Build APK
-        working-directory: project
-        run: gradle -p android-port --no-daemon :app:assembleRelease
+        run: gradle -p project/android-port --no-daemon :app:assembleRelease
 
       - uses: actions/upload-artifact@v4
         with:
           name: marble-marcher-apk
           path: project/android-port/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
