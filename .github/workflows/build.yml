@@ -130,7 +130,7 @@ jobs:
               # ES 3.10 forbids global variables initialized from uniforms.
               fixed = fixed.replace(
                   "float s1 = sin(iFracAng1), c1 = cos(iFracAng1), s2 = sin(iFracAng2), c2 = cos(iFracAng2);",
-                  "#define s1 sin(iFracAng1)\\n#define c1 cos(iFracAng1)\\n#define s2 sin(iFracAng2)\\n#define c2 cos(iFracAng2)"
+                  "#define s1 sin(iFracAng1)\n#define c1 cos(iFracAng1)\n#define s2 sin(iFracAng2)\n#define c2 cos(iFracAng2)"
               )
               # Normalize legacy float suffixes and integer exponent in GLSL calls.
               fixed = fixed.replace("0.f", "0.0").replace("1.f", "1.0")
@@ -177,7 +177,7 @@ jobs:
           for arg in "$@"; do
             if [[ "$arg" == *.comp && -f "$arg" ]]; then
               echo "===== GENERATED SHADER: $arg ====="
-              nl -ba "$arg" | sed -n '15,30p;415,435p;490,510p'
+              nl -ba "$arg" | sed -n '15,40p;215,230p;490,510p'
             fi
           done
           exec /usr/bin/glslangValidator "$@"
